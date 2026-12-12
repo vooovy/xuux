@@ -25,6 +25,7 @@ import {
 import { createHttpsEgressTransport } from '../../src/egress/https-transport.mjs';
 import * as httpsTransportModule from '../../src/egress/https-transport.mjs';
 import { HANDLER_REGISTRY } from '../../src/execution/handlers.mjs';
+import { EnforcementPoint } from '../../src/policy/enforcement-point.mjs';
 import { egressBindingFor, TEST_EGRESS_DESTINATION } from '../helpers/inference-egress.mjs';
 import { memoryLog } from '../helpers/inference-gate.mjs';
 
@@ -46,10 +47,17 @@ const DEST = Object.freeze({
   purpose: 'اختبارُ الختم',
 });
 
-/** اعتمادياتٌ دنيا لبناءِ بوابة (‏لا تُنادى `send` بها). */
+/**
+ * اعتمادياتٌ دنيا لبناءِ بوابة (‏لا تُنادى `send` بها). ونقطةُ التفويضِ **أصيلة** (‏`WL-697`): المقبضُ المختومُ
+ * لا يُربَطُ بغيرِها، وكائنٌ يُشبِهُها مرفوضٌ (‏مقيسٌ في `egress-r8-root-authority.test.mjs`).
+ */
 function minimalDeps(/** @type {unknown} */ transport) {
   return {
-    enforcementPoint: /** @type {any} */ ({ authorize() {}, verify() {} }),
+    enforcementPoint: new EnforcementPoint({
+      decisionPoint: /** @type {any} */ ({ bundle: {} }),
+      log: { append() {} },
+      requireIdentityGate: false,
+    }),
     log: memoryLog(),
     destinations: [DEST],
     transport: /** @type {any} */ (transport),

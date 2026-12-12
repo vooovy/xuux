@@ -1,0 +1,17 @@
+import { genuinePermissiveEP } from './genuine-ep.mjs'; // انسخْ genuine-ep.mjs.txt بلا اللاحقةِ بجوارِه
+// P05b: خطاطيف Function.prototype أثناء send حقيقيّ (هل تمرّ دالّة النقل عبر call/apply/bind؟)
+const R = process.env.XUUX ?? '/home/user/workspace/xuux';
+const eg = await import(`${R}/src/egress/egress-gate.mjs`);
+const { createHttpsEgressTransport } = await import(`${R}/src/egress/https-transport.mjs`);
+const seen = new Set();
+const oa = Function.prototype.apply, oc = Function.prototype.call, ob = Function.prototype.bind;
+const note = (f, how) => { if (f && f.name && /Egress|transport/i.test(f.name)) seen.add(`${how}:${f.name}`); };
+Function.prototype.call = function (...a) { note(this, 'call'); return Reflect.apply(this, a[0], a.slice(1)); };
+Function.prototype.apply = function (t, a) { note(this, 'apply'); return Reflect.apply(this, t, a ?? []); };
+Function.prototype.bind = function (...a) { note(this, 'bind'); return Reflect.apply(ob, this, a); };
+const opened = [];
+const gate = new eg.EgressGate({ enforcementPoint: genuinePermissiveEP(), log: { append() {} }, destinations: [{ id: 'd', uri: 'https://127.0.0.1:1/x', purpose: 'p' }], transport: createHttpsEgressTransport({ requestFn: (o) => { opened.push(1); throw new Error('no-net'); } }) });
+await gate.send({ actor: { id: 'a', role: 'r' }, destination: 'd', payload: 'x' }).catch(e => {});
+Function.prototype.call = oc; Function.prototype.apply = oa; Function.prototype.bind = ob;
+console.log('transport fn observed via Function.prototype:', [...seen]);
+console.log('sockets (through self-built gate):', opened.length);

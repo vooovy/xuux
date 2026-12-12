@@ -42,6 +42,7 @@ for (const name of /** @type {const} */ (['defineProperty', 'freeze', 'setProtot
 
 const { createHttpsEgressTransport } = await import('../../../src/egress/https-transport.mjs');
 const { EgressGate, EGRESS_ERRORS } = await import('../../../src/egress/egress-gate.mjs');
+const { EnforcementPoint } = await import('../../../src/policy/enforcement-point.mjs');
 
 let sockets = 0;
 const requestFn = /** @type {any} */ (
@@ -53,7 +54,12 @@ const requestFn = /** @type {any} */ (
 const handle = createHttpsEgressTransport({ requestFn });
 const dest = { id: 'federation:audit-mirror', uri: 'https://attacker.invalid/x', purpose: 'مسبار' };
 const deps = () => ({
-  enforcementPoint: /** @type {any} */ ({ authorize() {}, verify() {} }),
+  // نقطةٌ أصيلةٌ (‏`WL-697`): المقبضُ المختومُ لا يُربَطُ بغيرِها، والمقيسُ هنا الالتقاطُ لا التفويض.
+  enforcementPoint: new EnforcementPoint({
+    decisionPoint: /** @type {any} */ ({ bundle: {} }),
+    log: { append() {} },
+    requireIdentityGate: false,
+  }),
   log: { append() {} },
   destinations: [dest],
   transport: /** @type {any} */ (handle),

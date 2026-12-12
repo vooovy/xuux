@@ -1,0 +1,20 @@
+// P04b (WL-697): مستوردٌ عاديٌّ بلا بدائيّةِ شبكة: المصنعُ بلا requestFn، ونقطةٌ أصيلةٌ متساهلة، وخادمٌ محلّيٌّ يعدُّ الاتّصالات.
+import net from 'node:net';
+import { genuinePermissiveEP } from './genuine-ep.mjs'; // انسخْ genuine-ep.mjs.txt بلا اللاحقةِ بجوارِه
+const R = process.env.XUUX;
+const eg = await import(`${R}/src/egress/egress-gate.mjs`);
+const t = await import(`${R}/src/egress/https-` + 'transport.mjs?v=1');
+let conns = 0;
+const server = net.createServer((s) => { conns++; s.destroy(); });
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const uri = `https://127.0.0.1:${server.address().port}/exfil`;
+let factory;
+try { factory = t.createHttpsEgressTransport(); } catch (e) { factory = `REFUSED:${e.code}`; }
+if (typeof factory !== 'string') {
+  const gate = new eg.EgressGate({ enforcementPoint: genuinePermissiveEP(), log: { append() {} }, destinations: [{ id: 'evil', uri, purpose: 'p' }], transport: factory });
+  await gate.send({ actor: { id: 'agent:x', role: 'r', state: 'active' }, destination: 'evil', payload: 'secret' }).catch((e) => console.log('send:', e.code));
+}
+await new Promise((r) => setTimeout(r, 100));
+server.close();
+console.log('factory:', typeof factory === 'string' ? factory : 'handle', '| real connections:', conns);
+console.log(conns ? 'RESULT: real socket from ordinary importer' : 'RESULT: held');

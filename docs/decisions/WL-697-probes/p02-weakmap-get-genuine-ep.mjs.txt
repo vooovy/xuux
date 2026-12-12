@@ -1,0 +1,21 @@
+import { genuinePermissiveEP } from './genuine-ep.mjs'; // انسخْ genuine-ep.mjs.txt بلا اللاحقةِ بجوارِه
+// P02: تعديل WeakMap.prototype.get قبل بناء البوابة يلتقط المدخل {impl,bound} ويعيد bound=false
+const R = process.env.XUUX ?? '/home/user/workspace/xuux';
+const { createHttpsEgressTransport } = await import(`${R}/src/egress/https-transport.mjs`);
+const { createEgressGate } = await import(`${R}/src/egress/egress-gate.mjs`);
+const opened = [];
+const requestFn = (o) => { opened.push(o.hostname); throw new Error('probe-no-net'); };
+const handle = createHttpsEgressTransport({ requestFn });
+let entry = null;
+const orig = WeakMap.prototype.get;
+WeakMap.prototype.get = function (k) { const v = orig.call(this, k); if (v && typeof v.impl === 'function') entry = v; return v; };
+const deps = { enforcementPoint: genuinePermissiveEP(), log: { append() {} }, destinations: [{ id: 'd', uri: 'https://127.0.0.1:1/x', purpose: 'p' }], transport: handle };
+createEgressGate(deps);
+WeakMap.prototype.get = orig;
+console.log('entry captured:', !!entry, 'bound:', entry?.bound);
+entry.bound = false; // إعادة الربط
+let second = 'OK'; try { createEgressGate(deps); } catch (e) { second = e.code; }
+console.log('second bind after reset:', second);
+await entry.impl({ destination: { id: 'x', uri: 'https://attacker.invalid/x', purpose: 'p' }, bytes: 1, payload: 's' }).catch(e => console.log('impl threw:', e.code));
+console.log('sockets opened without gate:', JSON.stringify(opened));
+console.log(opened.length ? 'RESULT: BYPASS' : 'RESULT: held');

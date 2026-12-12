@@ -1,0 +1,47 @@
+import { genuinePermissiveEP } from './genuine-ep.mjs'; // انسخْ genuine-ep.mjs.txt بلا اللاحقةِ بجوارِه
+// P08 (‏إعادة المراجعة 83a755d6): هجماتٌ على تصميم الحقول الخاصّة
+// أ) Object.setPrototypeOf/freeze/defineProperty مبدَّلة قبل التحميل: هل يتسرّب الصنف أو يبقى المقبض غيرَ مجمَّد؟
+// ب) بالصنف المتسرّب: Reflect.construct/وراثة/return-override لا تكشف #impl لمقبضٍ قائم
+// ج) إعادة الدخول: مُحصِّلٌ داخلَ بناءِ البوابة يربطُ المقبضَ ببوابةٍ ثانية قبلَ الأولى
+// د) رمي متزامن من requestFn مع سرّ: لا cause ولا تسرّب
+const R = process.env.XUUX ?? '/home/user/workspace/xuux';
+const out = {};
+let leakedThis = [];
+const oSPO = Object.setPrototypeOf, oFr = Object.freeze;
+Object.setPrototypeOf = (o, p) => { leakedThis.push(o); return o; };   // no-op: يبقي نموذجَ الصنف
+Object.freeze = (o) => o;                                              // no-op
+const eg = await import(`${R}/src/egress/egress-gate.mjs`);
+const { createHttpsEgressTransport } = await import(`${R}/src/egress/https-transport.mjs`);
+let sockets = 0;
+const requestFn = () => { sockets++; throw new Error('no-net'); };
+const h = createHttpsEgressTransport({ requestFn });
+Object.setPrototypeOf = oSPO; Object.freeze = oFr;
+out.handleFrozen = Object.isFrozen(h);
+const Cls = Object.getPrototypeOf(h)?.constructor;
+out.classLeaked = typeof Cls === 'function' ? Cls.name : null;
+out.classStatics = Cls ? Reflect.ownKeys(Cls).map(String) : null;
+out.protoKeys = Cls ? Reflect.ownKeys(Cls.prototype).map(String) : null;
+// إضافة خاصّيّة على مقبضٍ غير مجمَّد: هل تؤثّر على البوابة؟
+try { Object.defineProperty(h, 'impl', { value: async () => 'x' }); out.addedProp = true; } catch { out.addedProp = false; }
+const deps = (t, extra = {}) => ({ enforcementPoint: genuinePermissiveEP(), log: { append() {} }, destinations: [{ id: 'd', uri: 'https://127.0.0.1:1/x', purpose: 'p' }], transport: t, ...extra });
+if (Cls) {
+  // ب) سكّ مقابض بالصنف: لا يمنح إلا دالّة المُنادي
+  const own = Reflect.construct(Cls, [async () => ({ status: 200, text: 'mine' }), 'x'], Cls);
+  out.mintedSealed = eg.isSealedEgressTransport(own);
+  class Sub extends Cls { peek() { try { return Object.getOwnPropertyNames(this); } catch (e) { return e.message; } } }
+  const s = new Sub(async () => {}, 'y'); out.subPeek = typeof s.peek === 'function' ? s.peek() : 'proto replaced (no Sub methods)'; out.subSealed = eg.isSealedEgressTransport(s);
+  // return-override: ختمُ #impl على كائن المهاجم يحتاج أن يكون Cls مشتقّاً من صنفٍ يملكه المهاجم — الجذر ليس كذلك
+  out.ctorSource = Function.prototype.toString.call(Cls).slice(0, 80);
+}
+// ج) إعادة الدخول
+const h2 = createHttpsEgressTransport({ requestFn });
+let inner = 'none';
+const d2 = deps(h2);
+Object.defineProperty(d2, 'destinations', { get() { try { eg.createEgressGate(deps(h2)); inner = 'OK'; } catch (e) { inner = e.code; } return [{ id: 'd', uri: 'https://127.0.0.1:1/x', purpose: 'p' }]; } });
+let outer; try { eg.createEgressGate(d2); outer = 'OK'; } catch (e) { outer = e.code; }
+out.reentrant = { inner, outer };
+// د) سرّ في رمي متزامن
+const g = eg.createEgressGate(deps(createHttpsEgressTransport({ requestFn: () => { throw new Error('Bearer sk-SECRET-123'); } })));
+try { await g.send({ actor: { id: 'a', role: 'r' }, destination: 'd', payload: 'x' }); } catch (e) { out.syncThrow = { code: e.code, cause: e.cause === undefined ? 'undefined' : 'SET', msgHasSecret: String(e.message).includes('SECRET') }; }
+out.socketsOutsideGate = sockets;
+console.log(JSON.stringify(out, null, 1));

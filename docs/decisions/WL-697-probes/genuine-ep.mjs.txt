@@ -1,0 +1,15 @@
+// نقطةُ تفويضٍ **أصيلةٌ** بمحرّكِ قرارٍ متساهلٍ يكتبُه المهاجم (‏WL-697): أقوى ما يملكُه مستوردٌ عاديٌّ بعدَ الإصلاح.
+const R = process.env.XUUX;
+const { EnforcementPoint } = await import(`${R}/src/policy/enforcement-point.mjs`);
+export function genuinePermissiveEP() {
+  return new EnforcementPoint({
+    decisionPoint: {
+      bundle: { quotas: [], actions: new Map() },
+      requiresRoyalCommand: () => false,
+      governedActions: () => new Set(),
+      evaluate: (request) => ({ allowed: true, effect: 'allow', code: 'ALLOWED', reason: 'probe', policyId: 'probe', policyVersion: '1', requiresRoyalCommand: false, matched: [], evaluatedAt: new Date().toISOString() }),
+    },
+    log: { append() {} },
+    requireIdentityGate: false,
+  });
+}

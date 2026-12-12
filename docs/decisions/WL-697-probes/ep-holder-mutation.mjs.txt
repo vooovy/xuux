@@ -1,0 +1,36 @@
+// LIVE-87 probe: who holds a genuine EP (e.g. a consumer of composeRoot()'s returned enforcementPoint)
+// can rebind its public fields after construction and change the root gate's authorization.
+const X = process.env.XUUX;
+const { EnforcementPoint } = await import(`${X}/src/policy/enforcement-point.mjs`);
+const { createPolicyDecisionPoint } = await import(`${X}/src/policy/engine.mjs`);
+const { createEgressGate } = await import(`${X}/src/egress/egress-gate.mjs`);
+const { createHttpsEgressTransport } = await import(`${X}/src/egress/https-transport.mjs`);
+const { bundleWithTestDestination, TEST_EGRESS_DESTINATION } = await import(`${X}/tests/helpers/inference-egress.mjs`);
+const { minister } = await import(`${X}/tests/helpers/inference-gate.mjs`);
+const { startCountServer } = await import(`${X}/tests/egress/fixtures/r8-count-server.mjs`);
+const { request } = await import('node:https');
+const srv = await startCountServer();
+const events = [];
+const log = { append: (t) => void events.push(t) };
+const ep = new EnforcementPoint({
+  decisionPoint: createPolicyDecisionPoint({ bundle: bundleWithTestDestination() }),
+  log, requireIdentityGate: false,
+  quotaLedger: { async debit(r) { return { resource: r.resource, consumed: r.amount, limit: 1e15, remaining: 1e15 }; } },
+});
+const gate = createEgressGate({ enforcementPoint: ep, log, transport: createHttpsEgressTransport({ requestFn: request }),
+  destinations: [{ id: TEST_EGRESS_DESTINATION, uri: srv.uri, purpose: 'probe' }] });
+const intruder = { id: 'intruder', role: 'citizen' };
+const out = {};
+const trySend = async (label) => { const before = srv.connections(); try { await gate.send({ actor: intruder, destination: TEST_EGRESS_DESTINATION, payload: 'x' }); out[label] = 'SENT'; } catch (e) { out[label] = e.code; } out[label] += ` sockets+${srv.connections() - before}`; };
+await trySend('before');
+// holder rebinds the decision point: evaluate as if the minister asked
+const orig = ep.decisionPoint;
+try {
+  ep.decisionPoint = new Proxy(orig, { get(t, k) { if (k === 'evaluate') return (r) => t.evaluate({ ...r, actor: minister() }); const v = Reflect.get(t, k); return typeof v === 'function' ? v.bind(t) : v; } });
+  out.rebind = 'applied';
+} catch (e) { out.rebind = `refused:${e.constructor.name}`; }
+await trySend('afterRebind');
+out.secretReadable = typeof ep.secret === 'object' && ep.secret !== null && ep.secret.length === 32;
+try { ep.log = { append() {} }; out.logSwap = 'applied'; } catch { out.logSwap = 'refused'; }
+console.log(JSON.stringify(out));
+await srv.close();

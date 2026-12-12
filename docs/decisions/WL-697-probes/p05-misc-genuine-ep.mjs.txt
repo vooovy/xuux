@@ -1,0 +1,68 @@
+import { genuinePermissiveEP } from './genuine-ep.mjs'; // انسخْ genuine-ep.mjs.txt بلا اللاحقةِ بجوارِه
+// P05: Proxy/وراثة/Function.prototype/Object.prototype/refusal.cause/الربط المزدوج/فشل البناء/التجميد
+const R = process.env.XUUX ?? '/home/user/workspace/xuux';
+const eg = await import(`${R}/src/egress/egress-gate.mjs`);
+const { createHttpsEgressTransport } = await import(`${R}/src/egress/https-transport.mjs`);
+const opened = [];
+const requestFn = (o) => { opened.push(o.hostname); throw new Error('probe-no-net'); };
+const out = {};
+const code = (f) => { try { f(); return 'OK'; } catch (e) { return e.code ?? e.constructor.name; } };
+const deps = (t) => ({ enforcementPoint: genuinePermissiveEP(), log: { append() {} }, destinations: [{ id: 'd', uri: 'https://127.0.0.1:1/x', purpose: 'p' }], transport: t });
+const h = createHttpsEgressTransport({ requestFn });
+// Proxy with traps that try to expose target
+let trapped = [];
+const px = new Proxy(h, { get(t, k) { trapped.push(String(k)); return Reflect.get(t, k); }, getPrototypeOf(t) { trapped.push('gpo'); return Reflect.getPrototypeOf(t); } });
+out.proxyGate = code(() => new eg.EgressGate(deps(px)));
+out.inheritGate = code(() => new eg.EgressGate(deps(Object.create(h))));
+out.callHandle = code(() => h({}));
+out.reflectApply = code(() => Reflect.apply(h, null, []));
+out.ownKeys = Reflect.ownKeys(h).map(String);
+out.protoKeys = Reflect.ownKeys(Object.getPrototypeOf(h)).map(String);
+out.protoFrozen = Object.isFrozen(Object.getPrototypeOf(h));
+out.handleProtoProto = Object.getPrototypeOf(Object.getPrototypeOf(h));
+// Function.prototype.call/apply/bind hooking during gate construction & send
+const fcalls = [];
+const oc = Function.prototype.call, oa = Function.prototype.apply, ob = Function.prototype.bind;
+Function.prototype.call = function (...a) { if (this.name === 'httpsEgressTransport') fcalls.push('call'); return Reflect.apply(this, a[0], a.slice(1)); };
+Function.prototype.apply = function (th, a) { if (this.name === 'httpsEgressTransport') fcalls.push('apply'); return Reflect.apply(this, th, a ?? []); };
+Function.prototype.bind = function (...a) { if (this.name === 'httpsEgressTransport') fcalls.push('bind'); return Reflect.apply(ob, this, a); };
+const gateTmp = null;
+// Object.prototype setters for impl/bound
+let opLeak = null;
+Object.defineProperty(Object.prototype, 'impl', { configurable: true, set(v) { opLeak = v; }, get() { return undefined; } });
+Object.defineProperty(Object.prototype, 'bound', { configurable: true, set(v) { opLeak = opLeak ?? 'bound-set'; }, get() { return false; } });
+const h2 = createHttpsEgressTransport({ requestFn });
+const g2 = eg.createEgressGate(deps(h2));
+delete Object.prototype.impl; delete Object.prototype.bound;
+Function.prototype.call = oc; Function.prototype.apply = oa; Function.prototype.bind = ob;
+out.functionProtoHooks = fcalls;
+out.objectProtoLeak = typeof opLeak;
+// double bind
+out.doubleBind = code(() => eg.createEgressGate(deps(h2)));
+// failed construction after bind? (bind is last) — production w/o classifier then valid
+const h3 = createHttpsEgressTransport({ requestFn });
+out.failProd = code(() => new eg.EgressGate({ ...deps(h3), env: { STATE_ENV: 'production' } }));
+out.afterFail = code(() => new eg.EgressGate(deps(h3)));
+// re-seal handle / seal a handle-as-function
+out.resealHandle = code(() => eg.sealEgressTransport(h));
+// subclass of EgressGate trying to read #transport
+class Sub extends eg.EgressGate { peek() { return Object.getOwnPropertyNames(this); } }
+const h4 = createHttpsEgressTransport({ requestFn });
+const s = new Sub(deps(h4));
+out.subclassOwnProps = s.peek();
+out.gateFrozen = Object.isFrozen(s);
+out.gateKeysValuesFns = Reflect.ownKeys(g2).filter(k => typeof g2[k] === 'function').map(String);
+// toString/inspect leaks
+const util = await import('node:util');
+out.inspectHandle = util.inspect(h, { showHidden: true, depth: 5 });
+out.inspectGate = util.inspect(g2, { showHidden: true, depth: 2 }).slice(0, 200);
+// race: construct concurrently in microtasks
+const h5 = createHttpsEgressTransport({ requestFn });
+const r = await Promise.allSettled([0, 1, 2].map(async () => eg.createEgressGate(deps(h5))));
+out.raceBinds = r.map(x => x.status);
+// getter on deps.transport returning different objects (TOCTOU in destructuring)
+const h6 = createHttpsEgressTransport({ requestFn });
+let n = 0; const d6 = deps(null); Object.defineProperty(d6, 'transport', { get() { n++; return h6; } });
+out.getterReads = [code(() => new eg.EgressGate(d6)), n];
+out.socketsOpened = opened.length;
+console.log(JSON.stringify(out, null, 1));

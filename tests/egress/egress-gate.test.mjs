@@ -12,7 +12,12 @@ import assert from 'node:assert/strict';
 import { loadPolicyBundle } from '../../src/policy/loader.mjs';
 import { createPolicyDecisionPoint } from '../../src/policy/engine.mjs';
 import { EnforcementPoint } from '../../src/policy/enforcement-point.mjs';
-import { EGRESS_ERRORS, EgressGate, createEgressGate } from '../../src/egress/egress-gate.mjs';
+import {
+  EGRESS_ERRORS,
+  EgressGate,
+  createEgressGate,
+  sealEgressTransport,
+} from '../../src/egress/egress-gate.mjs';
 
 const bundle = loadPolicyBundle();
 
@@ -415,8 +420,24 @@ test('R5-B-05: البوابةُ بلا مُصنِّفٍ لا تُبنى في ا�
       () => new EgressGate({ ...deps, env: {} }),
       codeIs(EGRESS_ERRORS.CLASSIFIER_REQUIRED_IN_PRODUCTION),
     );
-    assert.doesNotThrow(
+    // ‏`EGRESS-R8`/N-b (‏`WL-697`): وفي الإنتاجِ الناقلُ مقبضٌ مختومٌ بنقطةِ تفويضٍ أصيلة، لا دالّةٌ خامّة.
+    assert.throws(
       () => new EgressGate({ ...deps, classifier: recordedAs({}), env: {} }),
+      codeIs(EGRESS_ERRORS.TRANSPORT_UNSEALED_IN_PRODUCTION),
+    );
+    assert.doesNotThrow(
+      () =>
+        new EgressGate({
+          ...deps,
+          enforcementPoint: new EnforcementPoint({
+            decisionPoint: /** @type {any} */ ({ bundle: {} }),
+            log: { append() {} },
+            identityGate: /** @type {any} */ ({ verify: async () => ({ ok: false }) }),
+          }),
+          transport: sealEgressTransport(async () => ({}), 'r5-b-05'),
+          classifier: recordedAs({}),
+          env: {},
+        }),
       'بمُصنِّفٍ موصولٍ تُبنى في الإنتاج',
     );
   } finally {

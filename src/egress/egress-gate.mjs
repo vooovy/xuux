@@ -37,6 +37,14 @@ import { randomUUID } from 'node:crypto';
 import { loadClassificationLattice } from '../data/classification.mjs';
 import { isProductionRuntime } from '../root-of-trust/production-boot.mjs';
 import { reportAwaitingSeal } from '../governance/quarantine.mjs';
+import { EnforcementPoint } from '../policy/enforcement-point.mjs';
+
+// B-1 (‏مراجعةُ `WL-697`): بوابةٌ بمقبضٍ مختومٍ لا تنادي `authorize`/`verify` بالبحثِ في كائنِ نقطةِ التفويض
+// (‏خاصّيّةٌ ذاتيّةٌ أو نموذجٌ مُبدَّلٌ يحلُّ محلَّهما) بل بالدالّتَين الملتقَطتَين من النموذجِ المجمَّدِ عندَ تحميلِ
+// هذه الوحدة، وبأداةِ نداءٍ ملتقَطةٍ كذلك (‏نمطُ `WL-692`/M-1).
+const EP_AUTHORIZE = EnforcementPoint.prototype.authorize;
+const EP_VERIFY = EnforcementPoint.prototype.verify;
+const apply = Reflect.apply;
 
 const DEFAULT_WINDOW_MS = 60_000;
 const DEFAULT_CALLS_PER_WINDOW = 30;
@@ -59,6 +67,8 @@ export const EGRESS_ERRORS = Object.freeze({
   CLASSIFICATION_SEALED: 'EGRESS_CLASSIFICATION_SEALED',
   REQUEST_INVALID: 'EGRESS_REQUEST_INVALID',
   TRANSPORT_ALREADY_BOUND: 'EGRESS_TRANSPORT_ALREADY_BOUND',
+  ENFORCEMENT_POINT_NOT_GENUINE: 'EGRESS_ENFORCEMENT_POINT_NOT_GENUINE',
+  TRANSPORT_UNSEALED_IN_PRODUCTION: 'EGRESS_TRANSPORT_UNSEALED_IN_PRODUCTION',
 });
 
 /**
@@ -203,10 +213,12 @@ function snapshotOutgoing(payload, envelope) {
 // `bound` إلى `false`). والحقلُ الخاصُّ وفحصُ `#impl in c` لا يمرّانِ بنموذجٍ عامٍّ يُبدَّل.
 //
 // **حدٌّ معلَن (‏لا يُخفى):** الختمُ يضمنُ أنّ مِقبسَ هذا الناقلِ لا يُفتَحُ إلا عبرَ `EgressGate.send`.
-// ولا يضمنُ أنّ البوابةَ نفسَها صادقة: البوابةُ تثقُ بنقطةِ التفويضِ وبالسجلِّ المحقونَين، ومن استوردَ
-// المصنعَ والبوابةَ بنى بوابةً بنقطةِ تفويضٍ مزيَّفةٍ فخرجَ (‏مسبارُ المراجعةِ p04). فصدقُ نقطةِ التفويضِ
-// وحصرُ إصدارِ المقبضِ في جذرِ التركيبِ دَينٌ مستقلٌّ مسجَّل (‏`LIVE-83`) ومعهما `LIVE-81`؛ ومَن يستوردُ
-// `node:https` نفسَه فخارجَ هذه القدرة ويحرسُه الفحصُ الساكن (‏`I13`/`I14`/`R13`).
+// و`WL-697` يضيفُ: البوابةُ لا تقبلُ مقبضاً مختوماً إلا بنقطةِ تفويضٍ أصيلةٍ **بصنفِها وسلوكِها** (‏p04، B-1)،
+// والإنتاجُ لا يقبلُ ناقلاً خامّاً، والمصنعُ لا يملكُ سلطةَ شبكة (‏`requestFn` إلزاميّ). فالمُثبَتُ **«وحداتُ
+// الخروجِ لا تُضيفُ سلطةَ شبكة»** (‏لا تضخيم) — لا «لا يملكُ البدائيّةَ إلا جذرُ التركيب»: في Node يملكُها كلُّ
+// مستورد (‏`fetch`، `createRequire`)، وفي `src/` معيدو تصديرٍ لقدرةِ خروج (‏`askSource`،
+// `RemoteSecretStoreKeyProvider`)، ولا حاجزَ ساكنٌ في المستودعِ كلِّه لاستيرادِ بدائيّاتِ الشبكة (‏`LIVE-87`).
+// والباقي (‏`LIVE-81`) في `docs/decisions/WL-697-egress-r8-root-authority.md` §6.
 
 /** نموذجُ المقبضِ: بلا سلوكٍ ولا نداءٍ، ووسمُه للقارئِ وحدَه. */
 const SEALED_TRANSPORT_PROTOTYPE = Object.freeze(
@@ -300,6 +312,8 @@ export class EgressGate {
   /** @type {EgressClassifier | null} */ #classifier;
   /** @type {import('../data/classification.mjs').ClassificationLattice} */ #lattice;
   /** @type {import('../policy/enforcement-point.mjs').EnforcementPoint} */ #enforcementPoint;
+  /** نقطةُ تفويضٍ أصيلةٌ (‏بوابةٌ بمقبضٍ مختوم): تُنادى بالدالّتَين الملتقَطتَين (‏B-1). */
+  #capturedPolicy = false;
   /** @type {{ append: (type: string, actor: string, payload: object) => unknown }} */ #log;
   /** @type {{ append: (type: string, actor: string, payload: object) => unknown }} سجلُّ قيدِ المحاولة: `appendSealed` إن وُجِد وإلا `append` (‏`WL-691`/B1) */ #attemptLog;
   /** @type {(record: { destination: EgressDestination, bytes: number, payload: string | Uint8Array, envelope?: Record<string, unknown> }) => Promise<unknown>} */ #transport;
@@ -345,6 +359,15 @@ export class EgressGate {
         'بوابة الخروج تحتاج نقطة تفويض وسجلاً وناقلاً: بوابةٌ بلا أحدها تسمح بالخروج بلا قرار أو بلا أثر.',
       );
     }
+    // `EGRESS-R8` (‏`WL-697`): المقبضُ المختومُ لا يُربَطُ إلا ببوابةٍ نقطةُ تفويضِها **أصيلة** (‏علامةٌ خاصّةٌ في
+    // `EnforcementPoint`، لا شكلٌ ولا `instanceof`)؛ وقبلَ الربطِ فلا يستهلكُ الرفضُ المقبض. كانَ كائنٌ
+    // `{ authorize, verify }` يأذنُ لكلِّ شيءٍ فيُفتَحُ المِقبس (‏مسبارُ المراجعةِ p04).
+    if (sealed && !EnforcementPoint.isGenuine(enforcementPoint)) {
+      throw new EgressError(
+        EGRESS_ERRORS.ENFORCEMENT_POINT_NOT_GENUINE,
+        'الناقلُ المختومُ لا يُربَطُ إلا ببوابةٍ نقطةُ تفويضِها `EnforcementPoint` أصيلة: كائنٌ يُشبِهُها تفويضٌ يكتبُه المُنادي لنفسِه (‏`EGRESS-R8`).',
+      );
+    }
     if (sealed && isBoundHandle(transport)) {
       throw new EgressError(
         EGRESS_ERRORS.TRANSPORT_ALREADY_BOUND,
@@ -353,18 +376,27 @@ export class EgressGate {
     }
     // R5-B-05: بلا مُصنِّفٍ يَصيرُ التصنيفُ قولَ المُنادي، فلا يُبنى ذلك في الإنتاج.
     // والإنتاجُ من البيئةِ المحقونةِ ومن العمليّةِ معاً — الحقنُ لا يُطفِئُ حدّاً.
-    if (
-      classifier === null &&
-      (isProductionRuntime(env) || (env !== process.env && isProductionRuntime(process.env)))
-    ) {
+    const production =
+      isProductionRuntime(env) || (env !== process.env && isProductionRuntime(process.env));
+    if (classifier === null && production) {
       throw new EgressError(
         EGRESS_ERRORS.CLASSIFIER_REQUIRED_IN_PRODUCTION,
         'بوابة الخروج في الإنتاج تحتاج مُصنِّفاً يقرأ التصنيف المسجَّل للمورد؛ بغيره يُخرَجُ الحسّاسُ بإعلانه عامّاً.',
       );
     }
+    // `EGRESS-R8`/N-b (‏`WL-697`): في الإنتاجِ لا ناقلَ خامٌّ — المقبضُ المختومُ وحدَه (‏ومعه نقطةُ تفويضٍ أصيلةٌ
+    // أعلاه). الدالّةُ الخامُّ لا تمرُّ بالختمِ ولا بالأصالة، فهي مخرجُ اختبارٍ لا تركيبُ إنتاج. **وهذا انضباطُ
+    // تركيبٍ لا حدُّ سلطة:** سلطةُ الشبكةِ نفسُها في بدائيّتِها التي لا يملكُها إلا الجذر.
+    if (!sealed && production) {
+      throw new EgressError(
+        EGRESS_ERRORS.TRANSPORT_UNSEALED_IN_PRODUCTION,
+        'بوابةُ الخروجِ في الإنتاجِ لا تقبلُ دالّةَ نقلٍ خامّة: الناقلُ مقبضٌ مختومٌ من `createHttpsEgressTransport` يحقنُه جذرُ التركيب (‏`EGRESS-R8`).',
+      );
+    }
     this.#classifier = classifier;
     this.#lattice = lattice ?? loadClassificationLattice();
     this.#enforcementPoint = enforcementPoint;
+    this.#capturedPolicy = sealed;
     // B1 (‏إعادةُ مراجعةِ WL-691 على `1c29bb40`): مصرِفُ الختمِ (‏`createSealedEventSink`) يُرجِعُ `append` بعدَ
     // الإدراجِ في طابورِه لا بعدَ الختم، فقيدُ المحاولةِ عبرَه لا يسبقُ النقلَ دواماً، وفشلُ ختمِه لا يظهرُ إلا
     // عندَ `drain`. فسجلٌّ له `drain` بلا `appendSealed` يُرفَضُ عندَ البناء؛ وسجلٌّ له `appendSealed` يُختَمُ
@@ -609,9 +641,10 @@ export class EgressGate {
     // قاسته البوابةُ من الحمولةِ نفسِها، فيُخصمُ من `egress-bytes` بالبايتِ كما
     // أُعلنَ الحدُّ. وإبقاؤه في السياقِ للسياساتِ لا يجعلُه مصدرَ الخصمِ: سياقٌ
     // يملكُه المُنادي لا يُخصمُ منه.
-    const { decision, token } = await this.#enforcementPoint.authorize(policyRequest, {
-      measured: { bytes },
-    });
+    const authorizeOptions = { measured: { bytes } };
+    const { decision, token } = await (this.#capturedPolicy
+      ? apply(EP_AUTHORIZE, this.#enforcementPoint, [policyRequest, authorizeOptions])
+      : this.#enforcementPoint.authorize(policyRequest, authorizeOptions));
     if (!decision.allowed) {
       throw await this.#refuse(
         EGRESS_ERRORS.NOT_AUTHORIZED,
@@ -634,11 +667,10 @@ export class EgressGate {
 
     // التذكرة تُستهلَك هنا، بعد القرار وقبل النقل بسطرٍ واحد.
     try {
-      this.#enforcementPoint.verify(token ?? undefined, {
-        actorId,
-        action: EGRESS_ACTION,
-        resourceKey: `data:${resourceId}`,
-      });
+      const ticket = token ?? undefined;
+      const binding = { actorId, action: EGRESS_ACTION, resourceKey: `data:${resourceId}` };
+      if (this.#capturedPolicy) apply(EP_VERIFY, this.#enforcementPoint, [ticket, binding]);
+      else this.#enforcementPoint.verify(ticket, binding);
     } catch (error) {
       throw await this.#refuse(
         EGRESS_ERRORS.TICKET_INVALID,

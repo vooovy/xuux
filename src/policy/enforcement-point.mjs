@@ -104,7 +104,45 @@ function productionIn(env) {
   return isProductionRuntime(env) || (env !== process.env && isProductionRuntime(process.env));
 }
 
+// B-1 (‏`WL-697`): الأداةُ ملتقَطةٌ عندَ التحميل، فتبديلُ `Object.preventExtensions` بعدَه لا يُبقي نسخةً قابلةً
+// للتمديد. (‏وتبديلُها **قبلَ** التحميلِ حدٌّ معلَنٌ من أدواتِ العالَمِ العامّة؛ والبوابةُ لا تعتمدُ عليها وحدَها.)
+const preventExtensions = Object.preventExtensions;
+
 export class EnforcementPoint {
+  /**
+   * علامةٌ خاصّةٌ لا تُزوَّر (‏`EGRESS-R8`، `WL-697`): لا يحملُها إلا ما مرَّ بهذا المُنشئ. فلا يعبرُها كائنٌ
+   * `{ authorize, verify }` بالشكل، ولا `Object.create(EnforcementPoint.prototype)`، ولا وكيلٌ (‏Proxy) لنقطةٍ
+   * أصيلة؛ والفحصُ `#genuine in c` لا يمرُّ بأداةٍ عامّةٍ تُبدَّلُ قبلَ التحميل.
+   */
+  #genuine = true;
+
+  /**
+   * B-1 (‏مراجعةُ `WL-697`): العلامةُ تشهدُ على **البناء**، فصنفٌ مشتقٌّ (‏`class X extends EnforcementPoint`)
+   * يحملُها أيضاً وسلوكُه من كتابةِ المُشتقّ. فتُسجَّلُ هنا **دقّةُ الصنف** من `new.target` (‏صيغةٌ لا أداةٌ عامّةٌ
+   * تُبدَّل)، و`isGenuine` يشترطُها. ومعها تُختَمُ النسخةُ آخرَ المُنشئِ عن التمديد (‏`Object.preventExtensions`):
+   * فلا `authorize`/`verify` ذاتيّةٌ تُضافُ بعدَ البناء، ولا يُبدَّلُ نموذجُها (‏`Object.setPrototypeOf`). والحقولُ
+   * القائمةُ تبقى قابلةً للإسنادِ (‏`R5-B-10`) — حدٌّ معلَنٌ مسجَّلٌ دَيناً (‏`LIVE-88`).
+   */
+  #exact = false;
+
+  /**
+   * هل المُرشَّحُ نقطةُ تفويضٍ بنتْها هذه الوحدةُ **بصنفِها نفسِه** لا بمشتقٍّ منه؟ تشترطُه `EgressGate` لمقبضِ
+   * نقلٍ مختوم، ثمّ تنادي `authorize`/`verify` الملتقَطتَين من هذا النموذجِ عندَ التحميل لا بالبحثِ في الكائن.
+   * **حدٌّ معلَن:** الأصالةُ تقولُ «هذا الصنفُ بسلوكِه» لا «بهذه الاعتماديّات»: نقطةٌ أصيلةٌ بمحرّكِ قرارٍ
+   * متساهلٍ يُحقَنُ عندَ البناءِ أصيلة. والمُثبَتُ أنّ وحداتِ الخروجِ لا تُضيفُ سلطةَ شبكة (‏لا تضخيم)، لا أنّ
+   * جذرَ التركيبِ وحدَه يملكُ البدائيّة (‏`LIVE-87`).
+   * @param {unknown} candidate
+   * @returns {candidate is EnforcementPoint}
+   */
+  static isGenuine(candidate) {
+    return (
+      typeof candidate === 'object' &&
+      candidate !== null &&
+      #genuine in candidate &&
+      candidate.#exact === true
+    );
+  }
+
   /**
    * @param {{ decisionPoint?: PolicyDecisionPoint, log?: { append: (type: string, actor: string, payload: object) => unknown }, haltSwitch?: { assertOperational: () => void } | null, quotaLedger?: QuotaLedgerLike | null, decisionSink?: DecisionSink | null, identityGate?: IdentityGateLike | null, legislationGate?: LegislationGateLike | null, quarantine?: { isQuarantined: (subject: string) => boolean } | null, royalCommandVerifier?: ((command: { id: string, digest?: string, action: string, resource?: string }) => boolean) | null, requireIdentityGate?: boolean, env?: NodeJS.ProcessEnv, secret?: Buffer, now?: () => Date }} [deps]
    */
@@ -123,6 +161,7 @@ export class EnforcementPoint {
     secret,
     now,
   } = {}) {
+    this.#exact = new.target === EnforcementPoint;
     if (!decisionPoint || !log) throw new Error('ENFORCEMENT_DEPENDENCY_MISSING');
     // مراجعة M11.04-F01: الإنشاءُ الخامُّ يلزم بوابةَ هويةٍ موصولةً افتراضاً.
     // الذي يبني النقطةَ بلا بوابةٍ وهو يعلم أنها لازمةٌ لا يجتاز هذا الحدّ —
@@ -184,6 +223,8 @@ export class EnforcementPoint {
     this.now = now ?? (() => new Date());
     /** @type {Map<string, number>} التذاكر المُصدَرة وأوقات انتهائها */
     this.issued = new Map();
+    // B-1: لا خاصّيّةَ ذاتيّةٌ تُضافُ ولا نموذجٌ يُبدَّلُ بعدَ البناء (‏فوقَ تجميدِ النموذجِ والصنف).
+    if (this.#exact) preventExtensions(this);
   }
 
   /**
@@ -682,6 +723,13 @@ export class EnforcementPoint {
     return { policyId: typeof payload.policyId === 'string' ? payload.policyId : null };
   }
 }
+
+// `EGRESS-R8` (‏`WL-697`): لا يُستبدَلُ `authorize` ولا `verify` ولا `isGenuine` على النموذجِ أو الصنفِ بعدَ
+// التحميل. **أثرٌ جانبيٌّ معلَن (‏N-3):** إسنادُ `ep.authorize = f` على نسخةٍ يرمي `TypeError` في الوضعِ الصارم
+// (‏خاصّيّةٌ موروثةٌ للقراءةِ فقط — override mistake)؛ فلا يُلصَقُ سلوكٌ على نسخةٍ بعدَ اليوم. كانَ نموذجٌ غيرُ مجمَّدٍ يُبدَّلُ من أيِّ وحدةٍ تستوردُ الصنفَ فتأذنُ لدخيلٍ عبرَ **بوابةِ الجذرِ نفسِها**
+// ويُفتَحُ مِقبسٌ حقيقيّ (‏مقيسٌ: `RA-4`). سابقةُ `EgressGate` (‏`WL-686`/S-1).
+Object.freeze(EnforcementPoint.prototype);
+Object.freeze(EnforcementPoint);
 
 /**
  * ينشئ نقطة التفويض.

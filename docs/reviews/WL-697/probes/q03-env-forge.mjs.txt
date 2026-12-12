@@ -1,0 +1,11 @@
+// q03: production flag is process.env — any importer can unset it; with a raw transport the importer only uses its own authority.
+const R = process.env.XUUX;
+const eg = await import(`${R}/src/egress/egress-gate.mjs`);
+const { EnforcementPoint } = await import(`${R}/src/policy/enforcement-point.mjs`);
+const ep = new EnforcementPoint({ decisionPoint: { bundle: {} }, log: { append() {} }, identityGate: { resolve: (a) => a } });
+const mk = () => new eg.EgressGate({ enforcementPoint: ep, log: { append() {} }, classifier: { classificationOf: () => 'public' }, destinations: [{ id: 'd', uri: 'https://127.0.0.1:1/x', purpose: 'p' }], env: {}, transport: async () => ({ status: 200, text: '' }) });
+const r = {};
+try { mk(); r.prod = 'BUILT'; } catch (e) { r.prod = e.code; }
+delete process.env.STATE_ENV; delete process.env.NODE_ENV;
+try { mk(); r.afterUnset = 'BUILT'; } catch (e) { r.afterUnset = e.code; }
+console.log(JSON.stringify(r));

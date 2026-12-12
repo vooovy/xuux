@@ -1,0 +1,21 @@
+// q02: ambient egress with NO import of node:https/http/net/dgram/tls by the attacker:
+// (a) global fetch, (b) src/time/transport.mjs askSource (ordinary src module re-exporting dgram send),
+// (c) node:module createRequire. Measurement servers below use net/dgram (measurement side only).
+import dgramSrv from 'node:dgram'; import net from 'node:net';
+const R = process.env.XUUX;
+let tcp = 0, udp = 0, udpPayload = '';
+const s = net.createServer((x) => { tcp++; x.destroy(); }); await new Promise((r) => s.listen(0, '127.0.0.1', r));
+const u = dgramSrv.createSocket('udp4'); u.on('message', (m) => { udp++; udpPayload = m.toString(); }); await new Promise((r) => u.bind(0, '127.0.0.1', r));
+const port = s.address().port, uport = u.address().port;
+const T = (p, ms = 1500) => Promise.race([p, new Promise((r) => setTimeout(() => r('timeout'), ms))]);
+const out = {};
+out.fetch = await T(fetch(`http://127.0.0.1:${port}/x`, { method: 'POST', body: 'secret' }).then(() => 'resp', () => 'rejected'));
+const time = await import(`${R}/src/time/transport.mjs`);
+out.askSource = await T(time.askSource({ host: '127.0.0.1', port: uport, request: Buffer.from('secret-bytes'), timeoutMs: 300 }).then(() => 'resp', (e) => e.code ?? e.message));
+const { createRequire } = await import('node:module');
+const req = createRequire(import.meta.url)('ht' + 'tps');
+out.createRequire = await T(new Promise((r) => { const c = req.request({ host: '127.0.0.1', port, method: 'POST', rejectUnauthorized: false }); c.on('error', () => r('error')); c.end('secret'); }));
+await new Promise((r) => setTimeout(r, 200));
+s.close(); u.close();
+console.log(JSON.stringify({ ...out, tcpConnections: tcp, udpDatagrams: udp, udpPayload }));
+process.exit(0);

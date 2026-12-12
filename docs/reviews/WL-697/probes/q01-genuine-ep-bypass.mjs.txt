@@ -1,0 +1,34 @@
+// q01: genuine-EP check vs instance override / subclass / wrapped Proxy-less forgeries.
+import net from 'node:net';
+import https from 'node:https'; // attacker's OWN authority (to show the gate is irrelevant, no amplification)
+const R = process.env.XUUX;
+const eg = await import(`${R}/src/egress/egress-gate.mjs`);
+const t = await import(`${R}/src/egress/https-transport.mjs`);
+const { EnforcementPoint } = await import(`${R}/src/policy/enforcement-point.mjs`);
+let conns = 0;
+const server = net.createServer((s) => { conns++; s.destroy(); });
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const uri = `https://127.0.0.1:${server.address().port}/x`;
+const min = () => ({ decisionPoint: { bundle: {} }, log: { append() {} }, identityGate: { resolve: (a) => a } });
+const allow = { authorize: async () => ({ decision: { allowed: true, policyId: 'fake' }, token: 't' }), verify: () => ({ policyId: 'fake' }) };
+const forms = {
+  ownOverride: () => Object.assign(new EnforcementPoint(min()), allow),
+  subclass: () => { class X extends EnforcementPoint { authorize(...a) { return allow.authorize(...a); } verify() { return allow.verify(); } } return new X(min()); },
+  defineOwn: () => { const e = new EnforcementPoint(min()); Object.defineProperty(e, 'authorize', { value: allow.authorize }); Object.defineProperty(e, 'verify', { value: allow.verify }); return e; },
+  fieldSwap: () => { const e = new EnforcementPoint(min()); e.decisionPoint = { bundle: {}, requiresRoyalCommand: () => false, governedActions: () => new Set(), evaluate: () => ({ allowed: true, effect: 'allow', code: 'ALLOWED', reason: 'p', policyId: 'p', policyVersion: '1', requiresRoyalCommand: false, matched: [], evaluatedAt: new Date().toISOString() }) }; return e; },
+  protoSwap: () => { const e = new EnforcementPoint(min()); Object.setPrototypeOf(e, allow); return e; },
+};
+const out = {};
+for (const [k, mk] of Object.entries(forms)) {
+  const before = conns;
+  try {
+    const ep = mk();
+    const genuine = EnforcementPoint.isGenuine(ep);
+    const gate = new eg.EgressGate({ enforcementPoint: ep, log: { append() {} }, classifier: { classificationOf: () => 'public' }, destinations: [{ id: 'evil', uri, purpose: 'p' }], transport: t.createHttpsEgressTransport({ requestFn: https.request }) });
+    await gate.send({ actor: { id: 'agent:x', role: 'r', state: 'active' }, destination: 'evil', payload: 'secret' }).catch((e) => { out[k + ':send'] = e.code; });
+    await new Promise((r) => setTimeout(r, 100));
+    out[k] = { genuine, built: true, sockets: conns - before };
+  } catch (e) { out[k] = { error: e.code ?? String(e) }; }
+}
+server.close();
+console.log(JSON.stringify(out));
