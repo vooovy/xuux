@@ -1,3 +1,17 @@
+### [2026-12-18] — WL-729 — **`LIVE-90` ③ (‏بقيّةُ N-A من مراجعةِ `WL-727`): المُرسِلُ لا ينسخُ نصَّ `EgressError` المسمّى ولا رمزَه غيرَ المُدرَج — `V90-24` وثلاثُ طفرات**
+
+- **المنفِّذ:** Perplexity Computer (‏Claude Opus 5.5، حسابُ `soaav-svg`) بتكليفِ المالكِ المكتوبِ (‏2026-12-17). **نجاحُ CI ليس دليلَ إغلاق.**
+- **المسار والخطوة:** الفرعُ `wl-729-live90-residuals` من `main` ‏`e6aac23a`. ملفُّ شيفرةٍ واحد (‏`src/notifications/dispatcher.mjs`) وملفّا اختبار؛ لا ملفَّ محميّ، ولا مساسَ بـ`src/policy/enforcement-point.mjs` ولا `#706`/`#628`.
+- **الحالةُ بعدَ العمل:** 🟨 منفَّذٌ مختبَرٌ محلّيّاً، غيرُ مدموج، ينتظرُ CI ومراجعةً مستقلّةً وموافقةَ GitHub.
+- **ما تمَّ فعلاً:**
+  1. **العيب (‏N-A، المسبار P-B في `docs/reviews/WL-727/live90-stack-review.md`):** `channelThrowReason` كانَ ينسخُ `named.text` و`named.code` حرفاً لأيِّ `EgressError` حقيقيّ، والمُنشئُ مُصدَّرٌ فأيُّ قناةٍ تبني به خطأً بسرٍّ في نصِّه أو رمزِه فيبلغُ `failureReason` و`notification.dispatched` والمُنادي.
+  2. **الإصلاح:** الرمزُ من `EGRESS_ERRORS` (‏قائمةٌ مغلقة) وإلّا `CHANNEL_UNLISTED_NAMED_CODE`، والنصُّ محجوبٌ دائماً — المبدأُ نفسُه في `innerErrorText` منذُ `WL-724`/`WL-725`.
+  3. **الاختبار:** `V90-24` (‏نصٌّ بسرّ، ورمزٌ هو السرّ، و`EGRESS_SECRET_CANARY`) و`V90-8` المحدَّثُ (‏المسمّى المُدرَجُ يبقى برمزِه، والنصُّ محجوب — كانَ يُثبِّتُ نسخَ النصّ) يرسبانِ على `e6aac23a` وينجحانِ بعدَ الإصلاح؛ `live90-outward-boundaries` و`tests/notifications/*` ‏107/107. ثلاثُ طفراتٍ جديدةٌ (‏نسخُ النصّ، نسخُ الرمزِ غيرِ المُدرَج، نمطُ `EGRESS_` بدلَ القائمة) تسقطُ بـ`V90-24`؛ `live90-mutations` ‏55 طفرةً + `V90-M0` (‏56/56)، والحارسُ يختارُ من `V90-1..24`.
+- **حدٌّ مُعلَن:** `result.failureReason` العائدُ من قناةٍ لم ترمِ (‏`dispatcher.mjs` ‏`#recordOutcome`) ما زالَ يُنسَخ؛ القناتانِ المدمجتانِ تبنيانِه من رمزٍ ونصٍّ محدود (‏`V90-1`/`V90-2`/`V90-17`)، وقناةٌ خارجيّةٌ تقصدُ التسريبَ غيرُ مغطّاة. وN-C (‏فرعٌ ميّتٌ في `inference-gate.mjs`) وN-D (‏120 محرفاً من Telegram) والقناةُ الخفيّةُ ≈206 بتّاتٍ باقية.
+- **الديون:** `LIVE-90` يبقى مفتوحاً (‏`B`). `RISK-0054 = NO-GO`، و`M0.06` غيرُ مرفوع، وN-5 قرارُ المالك.
+- **غيرُ متأثِّرٍ:** `docs/CURRENT_STATE.md` — لا مرحلةَ ولا بوابةَ ولا قدرةً تتحرّك.
+- **الملفات المتأثرة:** `src/notifications/dispatcher.mjs`، `tests/egress/live90-outward-boundaries.test.mjs`، `tests/egress/live90-mutations.test.mjs`، `docs/roadmap/05-work-log.md`، `PROJECT_STATUS.md`، `docs/HANDOFF.md`، `docs/roadmap/06-debt-register.md`، `docs/roadmap/UNIFIED_DEBT_REGISTER.md`، `config/merge-status.yaml` (‏صفُّ `WL-728` ⇐ `#740`، `e6aac23a`).
+
 ### [2026-12-18] — WL-728 — **تصحيحُ حالةِ الدمج: `#736` (‏`WL-724`..`WL-727`) مدموجٌ بكوميتِ الدمج `be216480` وفقَ `WL-711` — سجلّاتٌ وحدَها، بلا تغييرِ شيفرة**
 
 - **المنفِّذ:** Perplexity Computer (‏Claude Opus 5.5، حسابُ `soaav-svg`) بتكليفِ المالكِ المكتوبِ (‏2026-12-17). **نجاحُ CI ليس دليلَ إغلاق.**

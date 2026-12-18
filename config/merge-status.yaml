@@ -818,3 +818,8 @@ merges:
     branch: wl-724-live90-review-fixes
     merge_commit: be216480ab922a449e929a0b0dcfbde2df84d8d9
     merged_at: 2026-12-18
+  - wl: WL-728
+    pr: 740
+    branch: wl-728-merge-status-736
+    merge_commit: e6aac23abc8272fb707a121df4fb3a078cfb1255
+    merged_at: 2026-12-18

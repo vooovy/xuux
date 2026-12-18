@@ -237,17 +237,39 @@ test('V90-7: المُرسِل (‏`LIVE-90` ③) — قناةٌ ترمي خام�
   }
 });
 
-test('V90-8: المُرسِل — المسمّى الحقيقيُّ من القناةِ يبقى برمزِه ونصِّه (‏التنقيحُ ليس أعمى)', async () => {
+test('V90-8: المُرسِل — المسمّى الحقيقيُّ من القناةِ يبقى برمزِه المُدرَج (‏التنقيحُ ليس أعمى؛ نصُّه محجوبٌ منذُ `WL-729`)', async () => {
   const { dispatcher, audit } = throwingChannelDispatcher(
     () => new EgressError('EGRESS_DESTINATION_UNKNOWN', 'الجهة «x» غير معلَنة'),
   );
   const result = await dispatcher.dispatch(message(), '123456789');
   assert.equal(
     result.failureReason,
-    'CHANNEL_THREW (EGRESS_DESTINATION_UNKNOWN): الجهة «x» غير معلَنة',
+    'CHANNEL_THREW (EGRESS_DESTINATION_UNKNOWN): نصُّه محجوبٌ (‏LIVE-90)',
   );
   const dispatched = /** @type {any} */ (audit.entries[1]);
   assert.equal(dispatched.data.failureReason, result.failureReason);
+});
+
+test('V90-24: المُرسِل (‏`WL-729`، N-A) — مسمّى `EgressError` بسرٍّ في نصِّه أو رمزٍ غيرِ مُدرَج: لا سرَّ في النتيجةِ ولا القيد', async () => {
+  // المُنشئُ مُصدَّرٌ فأيُّ قناةٍ تبني به خطأً بأيِّ نصٍّ وأيِّ رمز: الاسمُ يُثبِتُ مَن بنى الخطأَ لا مصدرَ نصِّه (‏مبدأُ `WL-724`).
+  /** @type {Array<[() => unknown, string]>} */
+  const cases = [
+    [
+      () => new EgressError('EGRESS_TRANSPORT_FAILED', `upstream said password=${SECRET}`),
+      'EGRESS_TRANSPORT_FAILED',
+    ],
+    [() => new EgressError(SECRET, 'نصٌّ عاديّ'), 'CHANNEL_UNLISTED_NAMED_CODE'],
+    [() => new EgressError('EGRESS_SECRET_CANARY', 'نصٌّ عاديّ'), 'CHANNEL_UNLISTED_NAMED_CODE'],
+  ];
+  for (const [make, code] of cases) {
+    const { dispatcher, audit } = throwingChannelDispatcher(make);
+    const result = await dispatcher.dispatch(message(), '123456789');
+    assert.equal(result.state, 'failed');
+    assert.equal(result.failureReason, `CHANNEL_THREW (${code}): نصُّه محجوبٌ (‏LIVE-90)`);
+    assert.ok(!flat(result).includes(SECRET), flat(result));
+    assert.ok(!flat(audit.entries).includes(SECRET), flat(audit.entries));
+    assert.ok(!flat(audit.entries).includes('EGRESS_SECRET_CANARY'), flat(audit.entries));
+  }
 });
 
 // ── `LIVE-90` ⑤ (‏`WL-723`): بوابةُ الاستدلال — نصُّ الخطأِ الداخليِّ لا يبلغُ رسالةَ الرفضِ ولا قيدَ `inference.refused` ──

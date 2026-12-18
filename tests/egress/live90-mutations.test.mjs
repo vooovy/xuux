@@ -528,6 +528,39 @@ const MUTANTS = [
       ],
     ],
   },
+  {
+    name: 'N-A: المُرسِلُ ينسخُ نصَّ المسمّى (‏العيبُ قبلَ `WL-729`، المسبار P-B)',
+    file: DISPATCHER,
+    expect: ['V90-24'],
+    edits: [
+      [
+        'return `CHANNEL_THREW (${code}): نصُّه محجوبٌ (‏LIVE-90)`;',
+        'return `CHANNEL_THREW (${code}): ${named.text}`;',
+      ],
+    ],
+  },
+  {
+    name: 'N-A: المُرسِلُ ينسخُ الرمزَ المسمّى غيرَ المُدرَج',
+    file: DISPATCHER,
+    expect: ['V90-24'],
+    edits: [
+      [
+        "LISTED_EGRESS_CODES.has(named.code) ? named.code : 'CHANNEL_UNLISTED_NAMED_CODE'",
+        'named.code',
+      ],
+    ],
+  },
+  {
+    name: 'N-A: المُرسِلُ يقبلُ أيَّ رمزٍ ببادئةِ `EGRESS_` (‏نمطٌ لا قائمة)',
+    file: DISPATCHER,
+    expect: ['V90-24'],
+    edits: [
+      [
+        'LISTED_EGRESS_CODES.has(named.code) ? named.code',
+        '/^EGRESS_[A-Z_]+$/u.test(named.code) ? named.code',
+      ],
+    ],
+  },
 ];
 
 /** نسخةٌ من الشجرةِ تكفي لتشغيلِ الاختبار: الشفرةُ والإعدادُ والمساندُ، و`node_modules` رابطاً. */
@@ -569,7 +602,7 @@ function runTarget(dir) {
 function runTargetAsync(dir, ids) {
   // ‏تُشغَّلُ الاختباراتُ المتوقَّعُ رسوبُها وحارسٌ واحدٌ لا يُتوقَّعُ رسوبُه (‏ليُثبِتَ أنَّ الرسوبَ مقصودٌ لا خطأُ تحميل)؛
   // والملفُّ كاملاً يُشغَّلُ على الشجرةِ غيرِ المطفَّرةِ في `V90-M0`.
-  const sentinel = Array.from({ length: 23 }, (_, i) => `V90-${i + 1}`).find(
+  const sentinel = Array.from({ length: 24 }, (_, i) => `V90-${i + 1}`).find(
     (id) => !ids.includes(id),
   );
   const pattern = `^(${[...ids, sentinel].join('|')}):`;
